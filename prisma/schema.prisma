@@ -1,0 +1,731 @@
+// =====================================================================================
+// Club League — Complete relational schema (Milestone 1 deliverable)
+// -------------------------------------------------------------------------------------
+// Conventions
+//  • Every table has a UUID primary key and created/updated timestamps (UTC).
+//  • Money is stored as BigInt *minor units* (cents) plus an ISO-4217 currency column —
+//    never floats. Percentages are basis points (Int) for the same reason.
+//  • Enum members are lowercase snake_case so the generated TS union types are identical
+//    to the string enums in @club/shared (no mapping layer needed).
+//  • Rows that carry financial or competitive truth (ledger entries, player scores, audit
+//    logs) are immutable: corrections are new rows that reference the old ones.
+//  • Constraints that Prisma cannot express (partial unique indexes, immutability triggers,
+//    balance view) live in the migration SQL — see prisma/migrations/*/migration.sql.
+// =====================================================================================
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ------------------------------------------------------------------ Enums
+
+enum UserRole {
+  player
+  club_admin
+  platform_admin
+}
+
+enum UserStatus {
+  active
+  suspended
+  banned
+}
+
+enum DeviceType {
+  desktop
+  mobile
+  tablet
+  bot
+  unknown
+}
+
+enum CompetitionFormat {
+  round_robin
+  knockout
+}
+
+enum CompetitionStatus {
+  draft
+  open
+  active
+  completed
+  voided
+}
+
+enum CompetitionType {
+  main_championship
+  weekend
+  special_event
+  practice
+}
+
+enum GameMode {
+  knowledge_battle
+}
+
+enum RosterRole {
+  captain
+  player
+}
+
+enum RosterMembershipStatus {
+  active
+  left
+  transferred
+  removed
+}
+
+enum MatchStatus {
+  scheduled
+  live
+  completed
+  voided
+  disputed
+}
+
+enum LedgerTransactionType {
+  deposit
+  withdrawal
+  entry_fee
+  prize_credit
+  refund
+  void_reversal
+  platform_fee
+  adjustment
+}
+
+enum LedgerTransactionStatus {
+  pending
+  completed
+  failed
+  reversed
+}
+
+enum LedgerEntryDirection {
+  debit
+  credit
+}
+
+enum LedgerAccountType {
+  user_wallet
+  competition_pool
+  platform_revenue
+  external
+}
+
+enum WalletStatus {
+  active
+  frozen
+}
+
+enum AuditActorType {
+  user
+  admin
+  system
+}
+
+enum NotificationType {
+  match_starting
+  room_open
+  round_result
+  prize_credited
+  entry_confirmed
+  competition_open
+  club_nearly_full
+  security_alert
+  account_action
+  announcement
+}
+
+enum DevicePlatform {
+  ios
+  android
+  web
+}
+
+// ------------------------------------------------------------------ Identity & access
+
+/// R02.1 / R02.7 / R02.9 — a platform account. Email and username are case-insensitively
+/// unique (citext). Password hash is bcrypt cost 12 (R16.1) and is never selected by default.
+model User {
+  id                String     @id @default(uuid()) @db.Uuid
+  email             String     @unique @db.Citext
+  username          String     @unique @db.Citext
+  passwordHash      String     @map("password_hash")
+  displayName       String     @map("display_name") @db.VarChar(40)
+  bio               String?    @db.VarChar(200)
+  /// ISO 3166-1 alpha-2
+  country           String?    @db.Char(2)
+  dateOfBirth       DateTime   @map("date_of_birth") @db.Date
+  avatarKey         String?    @map("avatar_key")
+  avatarThumbKey    String?    @map("avatar_thumb_key")
+  role              UserRole   @default(player)
+  status            UserStatus @default(active)
+  statusReason      String?    @map("status_reason")
+  suspendedUntil    DateTime?  @map("suspended_until") @db.Timestamptz(3)
+  emailVerifiedAt   DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  passwordChangedAt DateTime?  @map("password_changed_at") @db.Timestamptz(3)
+  lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  /// Sha-256 of a device fingerprint, used by fraud signals (R16.9).
+  deviceFingerprint String?    @map("device_fingerprint")
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt         DateTime?  @map("deleted_at") @db.Timestamptz(3)
+
+  sessions                Session[]
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
+  wallet                  Wallet?
+  ledgerAccounts          LedgerAccount[]
+  rosterMemberships       RosterMembership[]
+  playerScores            PlayerScore[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  deviceTokens            DeviceToken[]
+  auditLogsAsActor        AuditLog[]               @relation("AuditActor")
+  createdCompetitions     Competition[]            @relation("CompetitionCreator")
+  competitionStatusEvents CompetitionStatusEvent[]
+  initiatedTransactions   LedgerTransaction[]      @relation("TransactionInitiator")
+  correctedScores         PlayerScore[]            @relation("ScoreCorrector")
+  createdQuestions        Question[]
+  updatedSettings         PlatformSetting[]
+  updatedContentPages     ContentPage[]
+  announcements           Announcement[]
+
+  @@index([role])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+/// R02.11 — one row per device login. Access tokens carry the session id so a revoked
+/// session is rejected immediately (checked through Redis, see AuthGuard).
+model Session {
+  id            String     @id @default(uuid()) @db.Uuid
+  userId        String     @map("user_id") @db.Uuid
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent     String?    @map("user_agent")
+  deviceType    DeviceType @default(unknown) @map("device_type")
+  /// Human label derived from the UA, e.g. "Chrome on macOS".
+  deviceLabel   String?    @map("device_label")
+  ipAddress     String?    @map("ip_address") @db.VarChar(45)
+  /// Approximate location (country / city) when derivable from the edge headers.
+  location      String?
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastActiveAt  DateTime   @default(now()) @map("last_active_at") @db.Timestamptz(3)
+  expiresAt     DateTime   @map("expires_at") @db.Timestamptz(3)
+  revokedAt     DateTime?  @map("revoked_at") @db.Timestamptz(3)
+  revokedReason String?    @map("revoked_reason")
+
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// R02.5 — refresh tokens are opaque random strings stored hashed. Each use marks the row
+/// as consumed and issues a successor; presenting a consumed token is reuse → the whole
+/// account's sessions are revoked.
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  sessionId    String    @map("session_id") @db.Uuid
+  session      Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique @map("token_hash") @db.Char(64)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt       DateTime? @map("used_at") @db.Timestamptz(3)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// R02.2 — 24h verification tokens (hashed).
+model EmailVerificationToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+/// R02.4 — 1h reset tokens (hashed).
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ------------------------------------------------------------------ Clubs & rosters
+
+/// R03.1 / R03.2 — 26 clubs provisioned by seed; the schema allows more.
+model Club {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// Single uppercase letter (A–Z). Unique; more clubs may use multi-char codes later.
+  letter      String   @unique @db.VarChar(4)
+  name        String   @db.VarChar(60)
+  slug        String   @unique @db.VarChar(60)
+  description String?
+  /// Hex colour used for the crest (admin-configurable).
+  badgeColor  String   @default("#E8A33C") @map("badge_color") @db.VarChar(7)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  competitionClubs  CompetitionClub[]
+  rosterMemberships RosterMembership[]
+  homeMatches       Match[]            @relation("HomeClub")
+  awayMatches       Match[]            @relation("AwayClub")
+  wonMatches        Match[]            @relation("MatchWinner")
+  wonCompetitions   Competition[]      @relation("CompetitionWinner")
+  playerScores      PlayerScore[]
+
+  @@map("clubs")
+}
+
+/// R04.1 — one row per (competition, club, player) seat. The partial unique index
+/// `roster_one_active_club_per_competition` (migration SQL) guarantees a player holds at most
+/// one ACTIVE seat per competition. Capacity is enforced in a serialised transaction (R03.3).
+model RosterMembership {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  competitionId      String                 @map("competition_id") @db.Uuid
+  competition        Competition            @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  clubId             String                 @map("club_id") @db.Uuid
+  club               Club                   @relation(fields: [clubId], references: [id])
+  userId             String                 @map("user_id") @db.Uuid
+  user               User                   @relation(fields: [userId], references: [id])
+  role               RosterRole             @default(player)
+  status             RosterMembershipStatus @default(active)
+  /// Ledger transaction that debited the entry fee (null for free competitions).
+  entryTransactionId String?                @map("entry_transaction_id") @db.Uuid
+  entryTransaction   LedgerTransaction?     @relation(fields: [entryTransactionId], references: [id])
+  joinedAt           DateTime               @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt             DateTime?              @map("left_at") @db.Timestamptz(3)
+  leaveReason        String?                @map("leave_reason")
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([competitionId, clubId, status])
+  @@index([userId, status])
+  @@map("roster_memberships")
+}
+
+// ------------------------------------------------------------------ Competitions
+
+/// R05.2 — a competition. Entry fee / prize / fee split are frozen once any player has entered.
+model Competition {
+  id                   String            @id @default(uuid()) @db.Uuid
+  name                 String            @db.VarChar(80)
+  slug                 String            @unique @db.VarChar(100)
+  description          String?
+  /// Competition rules text shown before entry (R05.3 transparency).
+  rules                String?
+  type                 CompetitionType   @default(main_championship)
+  format               CompetitionFormat @default(round_robin)
+  gameMode             GameMode          @default(knowledge_battle) @map("game_mode")
+  status               CompetitionStatus @default(draft)
+  currency             String            @default("USD") @db.Char(3)
+  entryFeeMinor        BigInt            @default(0) @map("entry_fee_minor")
+  /// Platform fee in basis points (e.g. 1000 = 10%). Disclosed before entry.
+  platformFeeBps       Int               @default(0) @map("platform_fee_bps")
+  /// Guaranteed / declared prize pool in minor units (may be topped up by sponsors).
+  prizePoolMinor       BigInt            @default(0) @map("prize_pool_minor")
+  rosterCapacity       Int               @default(10) @map("roster_capacity")
+  minRosterToStart     Int               @default(10) @map("min_roster_to_start")
+  maxClubs             Int?              @map("max_clubs")
+  roundCount           Int               @default(1) @map("round_count")
+  entryOpensAt         DateTime?         @map("entry_opens_at") @db.Timestamptz(3)
+  entryDeadlineAt      DateTime?         @map("entry_deadline_at") @db.Timestamptz(3)
+  rosterLockAt         DateTime?         @map("roster_lock_at") @db.Timestamptz(3)
+  startsAt             DateTime?         @map("starts_at") @db.Timestamptz(3)
+  endsAt               DateTime?         @map("ends_at") @db.Timestamptz(3)
+  /// Ordered tie-break rule keys, e.g. ["total_points","head_to_head","highest_individual"] (R05.7).
+  tieBreakRules        Json              @default("[\"total_points\",\"head_to_head\",\"highest_individual\"]") @map("tie_break_rules")
+  /// Mechanic-specific settings (questions per round, seconds per question…) — R07.6.
+  gameSettings         Json              @default("{}") @map("game_settings")
+  winnerClubId         String?           @map("winner_club_id") @db.Uuid
+  winnerClub           Club?             @relation("CompetitionWinner", fields: [winnerClubId], references: [id])
+  settledAt            DateTime?         @map("settled_at") @db.Timestamptz(3)
+  voidedAt             DateTime?         @map("voided_at") @db.Timestamptz(3)
+  voidReason           String?           @map("void_reason")
+  createdById          String?           @map("created_by_id") @db.Uuid
+  createdBy            User?             @relation("CompetitionCreator", fields: [createdById], references: [id])
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  clubs             CompetitionClub[]
+  rosterMemberships RosterMembership[]
+  matches           Match[]
+  statusEvents      CompetitionStatusEvent[]
+  ledgerAccounts    LedgerAccount[]
+
+  @@index([status, startsAt])
+  @@index([type, status])
+  @@map("competitions")
+}
+
+/// R05.5 — every status transition is recorded with timestamp and actor.
+model CompetitionStatusEvent {
+  id            String             @id @default(uuid()) @db.Uuid
+  competitionId String             @map("competition_id") @db.Uuid
+  competition   Competition        @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  fromStatus    CompetitionStatus? @map("from_status")
+  toStatus      CompetitionStatus  @map("to_status")
+  actorType     AuditActorType     @map("actor_type")
+  actorUserId   String?            @map("actor_user_id") @db.Uuid
+  actorUser     User?              @relation(fields: [actorUserId], references: [id])
+  reason        String?
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([competitionId, createdAt])
+  @@map("competition_status_events")
+}
+
+/// R08.1 / R03.8 — a club's participation and standing within one competition.
+model CompetitionClub {
+  id                String      @id @default(uuid()) @db.Uuid
+  competitionId     String      @map("competition_id") @db.Uuid
+  competition       Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  clubId            String      @map("club_id") @db.Uuid
+  club              Club        @relation(fields: [clubId], references: [id])
+  played            Int         @default(0)
+  won               Int         @default(0)
+  drawn             Int         @default(0)
+  lost              Int         @default(0)
+  /// Aggregate of player scores for / against across matches.
+  scoreFor          Int         @default(0) @map("score_for")
+  scoreAgainst      Int         @default(0) @map("score_against")
+  /// League table points (e.g. 3 per win).
+  points            Int         @default(0)
+  position          Int?
+  /// Last five results, most recent last, e.g. "WWLWW".
+  form              String      @default("") @db.VarChar(5)
+  eliminatedInRound Int?        @map("eliminated_in_round")
+  isChampion        Boolean     @default(false) @map("is_champion")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([competitionId, clubId])
+  @@index([competitionId, points(sort: Desc), scoreFor(sort: Desc)])
+  @@map("competition_clubs")
+}
+
+// ------------------------------------------------------------------ Matches & scoring
+
+/// R05.4 / R06.2 — one fixture between two clubs in a given competition round.
+/// `awayClubId` is null for a bye. `roomId` is the live Socket.IO room (M3).
+model Match {
+  id            String      @id @default(uuid()) @db.Uuid
+  competitionId String      @map("competition_id") @db.Uuid
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  round         Int
+  sequence      Int
+  homeClubId    String      @map("home_club_id") @db.Uuid
+  homeClub      Club        @relation("HomeClub", fields: [homeClubId], references: [id])
+  awayClubId    String?     @map("away_club_id") @db.Uuid
+  awayClub      Club?       @relation("AwayClub", fields: [awayClubId], references: [id])
+  status        MatchStatus @default(scheduled)
+  scheduledAt   DateTime?   @map("scheduled_at") @db.Timestamptz(3)
+  startedAt     DateTime?   @map("started_at") @db.Timestamptz(3)
+  completedAt   DateTime?   @map("completed_at") @db.Timestamptz(3)
+  homeScore     Int         @default(0) @map("home_score")
+  awayScore     Int         @default(0) @map("away_score")
+  winnerClubId  String?     @map("winner_club_id") @db.Uuid
+  winnerClub    Club?       @relation("MatchWinner", fields: [winnerClubId], references: [id])
+  roomId        String?     @map("room_id")
+  /// Total in-match rounds (e.g. 5 question rounds).
+  matchRounds   Int         @default(5) @map("match_rounds")
+  voidReason    String?     @map("void_reason")
+  disputeReason String?     @map("dispute_reason")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  playerScores PlayerScore[]
+
+  @@unique([competitionId, round, sequence])
+  @@index([competitionId, status])
+  @@index([homeClubId])
+  @@index([awayClubId])
+  @@index([scheduledAt])
+  @@map("matches")
+}
+
+/// R07.2 — immutable per-player, per-match-round score row. A correction (R07.5) inserts a
+/// new row and sets `supersededById` on the old one; aggregates only count rows with
+/// `supersededById IS NULL`.
+model PlayerScore {
+  id               String       @id @default(uuid()) @db.Uuid
+  matchId          String       @map("match_id") @db.Uuid
+  match            Match        @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  userId           String       @map("user_id") @db.Uuid
+  user             User         @relation(fields: [userId], references: [id])
+  clubId           String       @map("club_id") @db.Uuid
+  club             Club         @relation(fields: [clubId], references: [id])
+  matchRound       Int          @map("match_round")
+  score            Int
+  maxScore         Int?         @map("max_score")
+  /// Raw inputs the server scored (answer index, response ms) — kept for dispute review.
+  inputs           Json?
+  submittedAt      DateTime     @default(now()) @map("submitted_at") @db.Timestamptz(3)
+  supersededById   String?      @map("superseded_by_id") @db.Uuid
+  supersededBy     PlayerScore? @relation("ScoreCorrection", fields: [supersededById], references: [id])
+  supersedes       PlayerScore[] @relation("ScoreCorrection")
+  correctionReason String?      @map("correction_reason")
+  correctedById    String?      @map("corrected_by_id") @db.Uuid
+  correctedBy      User?        @relation("ScoreCorrector", fields: [correctedById], references: [id])
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([matchId, clubId])
+  @@index([matchId, userId, matchRound])
+  @@index([userId, createdAt])
+  @@map("player_scores")
+}
+
+/// Game content for the Knowledge Battle mode (admin-managed).
+model Question {
+  id               String    @id @default(uuid()) @db.Uuid
+  text             String
+  /// Array of option strings (2–6).
+  options          Json
+  correctIndex     Int       @map("correct_index")
+  category         String?   @db.VarChar(60)
+  /// 1 (easy) – 5 (hard)
+  difficulty       Int       @default(3)
+  timeLimitSeconds Int       @default(15) @map("time_limit_seconds")
+  isActive         Boolean   @default(true) @map("is_active")
+  createdById      String?   @map("created_by_id") @db.Uuid
+  createdBy        User?     @relation(fields: [createdById], references: [id])
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([isActive, category, difficulty])
+  @@map("questions")
+}
+
+// ------------------------------------------------------------------ Wallet & ledger
+
+/// R09 — player wallet. Holds status only; the balance is derived from the ledger.
+model Wallet {
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @unique @map("user_id") @db.Uuid
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currency     String       @default("USD") @db.Char(3)
+  status       WalletStatus @default(active)
+  frozenReason String?      @map("frozen_reason")
+  frozenAt     DateTime?    @map("frozen_at") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("wallets")
+}
+
+/// R09.1 — double-entry account. Balance = SUM(credit) − SUM(debit) over `ledger_entries`
+/// (exposed by the `ledger_account_balances` view). One user_wallet account per user and
+/// currency; one competition_pool account per competition; one platform_revenue per currency.
+model LedgerAccount {
+  id            String            @id @default(uuid()) @db.Uuid
+  /// Stable code, e.g. "user:<uuid>:USD", "pool:<competitionId>", "platform:revenue:USD".
+  code          String            @unique @db.VarChar(120)
+  type          LedgerAccountType
+  currency      String            @default("USD") @db.Char(3)
+  userId        String?           @map("user_id") @db.Uuid
+  user          User?             @relation(fields: [userId], references: [id])
+  competitionId String?           @map("competition_id") @db.Uuid
+  competition   Competition?      @relation(fields: [competitionId], references: [id])
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  entries LedgerEntry[]
+
+  @@unique([userId, currency])
+  @@index([type])
+  @@index([competitionId])
+  @@map("ledger_accounts")
+}
+
+/// R09.2 / R09.4 — the transaction header. `txnNumber` gives the human-readable TXN·00001
+/// reference; `idempotencyKey` makes retries safe; `reversesId` links reversals.
+model LedgerTransaction {
+  id             String                  @id @default(uuid()) @db.Uuid
+  txnNumber      Int                     @unique @default(autoincrement()) @map("txn_number")
+  type           LedgerTransactionType
+  status         LedgerTransactionStatus @default(pending)
+  amountMinor    BigInt                  @map("amount_minor")
+  currency       String                  @default("USD") @db.Char(3)
+  description    String?
+  idempotencyKey String?                 @unique @map("idempotency_key") @db.VarChar(120)
+  /// Polymorphic reference: e.g. ("competition", <id>) or ("payout", <id>).
+  referenceType  String?                 @map("reference_type") @db.VarChar(40)
+  referenceId    String?                 @map("reference_id") @db.Uuid
+  reversesId     String?                 @unique @map("reverses_id") @db.Uuid
+  reverses       LedgerTransaction?      @relation("TransactionReversal", fields: [reversesId], references: [id])
+  reversedBy     LedgerTransaction?      @relation("TransactionReversal")
+  initiatedById  String?                 @map("initiated_by_id") @db.Uuid
+  initiatedBy    User?                   @relation("TransactionInitiator", fields: [initiatedById], references: [id])
+  /// External provider references, fraud flags, etc.
+  metadata       Json?
+  flaggedAt      DateTime?               @map("flagged_at") @db.Timestamptz(3)
+  flagReason     String?                 @map("flag_reason")
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt    DateTime?               @map("completed_at") @db.Timestamptz(3)
+
+  entries           LedgerEntry[]
+  rosterMemberships RosterMembership[]
+
+  @@index([type, createdAt])
+  @@index([status])
+  @@index([referenceType, referenceId])
+  @@index([flaggedAt])
+  @@map("ledger_transactions")
+}
+
+/// R09.1 — immutable legs of a transaction. Sum of debits always equals sum of credits
+/// per transaction (enforced in LedgerService inside the same DB transaction).
+model LedgerEntry {
+  id            String               @id @default(uuid()) @db.Uuid
+  transactionId String               @map("transaction_id") @db.Uuid
+  transaction   LedgerTransaction    @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  accountId     String               @map("account_id") @db.Uuid
+  account       LedgerAccount        @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  direction     LedgerEntryDirection
+  amountMinor   BigInt               @map("amount_minor")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([accountId, createdAt])
+  @@index([transactionId])
+  @@map("ledger_entries")
+}
+
+// ------------------------------------------------------------------ Audit, notifications, content, settings
+
+/// R13.8 — append-only. UPDATE/DELETE are blocked by a trigger in the migration.
+model AuditLog {
+  id          String         @id @default(uuid()) @db.Uuid
+  actorType   AuditActorType @map("actor_type")
+  actorUserId String?        @map("actor_user_id") @db.Uuid
+  actorUser   User?          @relation("AuditActor", fields: [actorUserId], references: [id])
+  /// Dotted verb, e.g. "auth.login", "admin.user.suspend", "competition.status.change".
+  action      String         @db.VarChar(80)
+  targetType  String?        @map("target_type") @db.VarChar(40)
+  targetId    String?        @map("target_id") @db.VarChar(64)
+  before      Json?
+  after       Json?
+  reason      String?
+  ipAddress   String?        @map("ip_address") @db.VarChar(45)
+  userAgent   String?        @map("user_agent")
+  requestId   String?        @map("request_id") @db.VarChar(64)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([actorUserId, createdAt])
+  @@index([targetType, targetId])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// R10.1
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String           @db.VarChar(120)
+  body      String
+  /// Deep-link payload, e.g. { matchId, competitionId }.
+  data      Json?
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+/// R10.4
+model NotificationPreference {
+  id     String           @id @default(uuid()) @db.Uuid
+  userId String           @map("user_id") @db.Uuid
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type   NotificationType
+  inApp  Boolean          @default(true) @map("in_app")
+  email  Boolean          @default(true)
+  push   Boolean          @default(true)
+
+  @@unique([userId, type])
+  @@map("notification_preferences")
+}
+
+/// R15.5 — FCM device tokens (populated in M7).
+model DeviceToken {
+  id         String         @id @default(uuid()) @db.Uuid
+  userId     String         @map("user_id") @db.Uuid
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token      String         @unique
+  platform   DevicePlatform
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime       @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+/// Admin-configurable values (roster capacity, platform fee %, …) — R03.3, R04.1.
+model PlatformSetting {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  description String?
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedBy   User?    @relation(fields: [updatedById], references: [id])
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("platform_settings")
+}
+
+/// R12.5 — rules pages, help pages, editable without deployment.
+model ContentPage {
+  id          String    @id @default(uuid()) @db.Uuid
+  slug        String    @unique @db.VarChar(80)
+  title       String    @db.VarChar(120)
+  body        String
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  updatedById String?   @map("updated_by_id") @db.Uuid
+  updatedBy   User?     @relation(fields: [updatedById], references: [id])
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("content_pages")
+}
+
+model Announcement {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String    @db.VarChar(120)
+  body        String
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(3)
+  authorId    String?   @map("author_id") @db.Uuid
+  author      User?     @relation(fields: [authorId], references: [id])
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([publishedAt])
+  @@map("announcements")
+}

@@ -1,0 +1,161 @@
+@import 'tailwindcss';
+
+/* Theme is toggled by next-themes via the `dark` class on <html>; system preference is the default. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------ Design tokens (light) */
+:root {
+  --bg: #f4f3ee;
+  --surface: #ffffff;
+  --surface-2: #ecebe4;
+  --surface-3: #e2e0d6;
+  --border: #dedbd0;
+  --border-strong: #c9c5b7;
+  --fg: #16181d;
+  --fg-muted: #5c6370;
+  --fg-subtle: #8a909c;
+  --accent: #d28f1a;
+  --accent-strong: #b87a10;
+  --accent-fg: #17120a;
+  --accent-soft: rgba(210, 143, 26, 0.14);
+  --danger: #d8323b;
+  --danger-soft: rgba(216, 50, 59, 0.12);
+  --success: #1f8f57;
+  --success-soft: rgba(31, 143, 87, 0.12);
+  --info: #2f6fd6;
+  --info-soft: rgba(47, 111, 214, 0.12);
+  --ring: rgba(210, 143, 26, 0.45);
+  --shadow: 0 1px 2px rgba(16, 18, 22, 0.06), 0 8px 24px -12px rgba(16, 18, 22, 0.18);
+}
+
+/* ------------------------------------------------------------------ Design tokens (dark) */
+.dark {
+  --bg: #0e1116;
+  --surface: #151a21;
+  --surface-2: #1b2129;
+  --surface-3: #222a34;
+  --border: #262d37;
+  --border-strong: #343d49;
+  --fg: #e9e7df;
+  --fg-muted: #9aa2ae;
+  --fg-subtle: #6c7583;
+  --accent: #e8a33c;
+  --accent-strong: #f2b451;
+  --accent-fg: #17120a;
+  --accent-soft: rgba(232, 163, 60, 0.14);
+  --danger: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.16);
+  --success: #30a46c;
+  --success-soft: rgba(48, 164, 108, 0.16);
+  --info: #4f8ef7;
+  --info-soft: rgba(79, 142, 247, 0.16);
+  --ring: rgba(232, 163, 60, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -16px rgba(0, 0, 0, 0.7);
+}
+
+/* Expose tokens to Tailwind utilities: bg-surface, text-fg-muted, border-border, … */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Typography scale */
+  --text-display: 3.25rem;
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -0.02em;
+  --text-h1: 2rem;
+  --text-h1--line-height: 1.15;
+  --text-h1--letter-spacing: -0.015em;
+  --text-h2: 1.375rem;
+  --text-h2--line-height: 1.25;
+  --text-h3: 1.0625rem;
+  --text-h3--line-height: 1.35;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1;
+  --text-label--letter-spacing: 0.16em;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --shadow-card: var(--shadow);
+}
+
+html {
+  color-scheme: light;
+  scroll-behavior: smooth;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Focus ring everywhere, keyboard only */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ Utilities */
+@utility label-caps {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  letter-spacing: var(--text-label--letter-spacing);
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+@utility card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+@utility mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@utility live-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}

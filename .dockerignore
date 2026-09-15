@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+storage
+coverage
+docs
+infra
+*.md
+.env
+.env.*
+!.env.example
