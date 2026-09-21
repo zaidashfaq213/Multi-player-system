@@ -31,7 +31,9 @@ In development, emails (verification links, password resets) are printed to the 
 | `/register` `/login`   | Player onboarding                                 |
 | `/dashboard`           | Player home (requires sign-in)                    |
 | `/settings`            | Profile, avatar, password, active sessions        |
-| `/admin`               | Back office (Platform Admin only)                 |
+| `/clubs` `/competitions` | Club browser, competition lobby, entry flow     |
+| `/wallet`              | Balance and ledger                                |
+| `/admin`               | Back office: users, competitions, clubs, settings |
 | `/api/v1/docs`         | Swagger UI — every endpoint, try-it-out           |
 | `/api/v1/openapi.json` | OpenAPI 3.1 document                              |
 | `/api/v1/health`       | Liveness + DB/Redis check                         |
@@ -45,7 +47,7 @@ In development, emails (verification links, password resets) are printed to the 
 | `npm start`           | Serve the production build                               |
 | `npm run lint`        | ESLint                                                   |
 | `npm run typecheck`   | `tsc --noEmit`                                           |
-| `npm test`            | Vitest unit tests (add `API_BASE_URL=…` to run API tests) |
+| `npm test`            | Vitest unit tests (add `API_BASE_URL=…` to run API tests; start the server with `RATE_LIMIT_DISABLED=true` for those) |
 | `npm run db:migrate`  | Create/apply a migration in development                  |
 | `npm run db:deploy`   | Apply pending migrations (staging/production)            |
 | `npm run db:seed`     | Idempotent seed                                          |
@@ -66,4 +68,4 @@ docs/                 architecture, deployment, milestone reports, client refere
 tests/                vitest unit tests + API flow tests
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Milestone 1 delivery notes: [docs/milestones/M1-foundation.md](docs/milestones/M1-foundation.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Milestone notes: [M1 — Foundation](docs/milestones/M1-foundation.md), [M2 — Clubs & Competitions](docs/milestones/M2-clubs-competitions.md).

@@ -138,6 +138,95 @@ async function main() {
     console.log('SEED_ADMIN_* not set — skipping admin user.');
   }
 
+  // A ready-to-open draft so a fresh install can exercise the entry flow immediately (R05.2).
+  if (!(await prisma.competition.findUnique({ where: { slug: 'season-01-main' } }))) {
+    const admin = email ? await prisma.user.findUnique({ where: { email }, select: { id: true } }) : null;
+    const created = await prisma.competition.create({
+      data: {
+        name: 'Season 01 Main',
+        slug: 'season-01-main',
+        description: 'The founding season. Twenty-six clubs, ten players each, every round counts.',
+        rules:
+          "Head-to-head Knowledge Battle. Each round both clubs answer the same timed questions; every player's score adds to the club total. Most league points after all rounds wins the pool.",
+        type: 'main_championship',
+        format: 'round_robin',
+        entryFeeMinor: 1000n,
+        platformFeeBps: 1000,
+        prizePoolMinor: 0n,
+        rosterCapacity: 10,
+        minRosterToStart: 10,
+        roundIntervalMinutes: 60 * 24 * 7,
+        createdById: admin?.id ?? null,
+      },
+    });
+    await prisma.competitionStatusEvent.create({
+      data: { competitionId: created.id, toStatus: 'draft', actorType: 'system', reason: 'seed' },
+    });
+    console.log('Created draft competition season-01-main (open it from /admin/competitions).');
+  }
+
+  // Demo players (SEED_DEMO_PLAYERS=true, never in production): verified, funded, two are captains.
+  if (process.env.SEED_DEMO_PLAYERS === 'true' && process.env.APP_ENV !== 'production') {
+    const demoPassword = process.env.SEED_DEMO_PASSWORD ?? 'Demo1234pass';
+    const hash = await bcrypt.hash(demoPassword, 12);
+    const demo: { username: string; displayName: string; country: string; captainOf?: string }[] = [
+      { username: 'amara', displayName: 'Amara Okafor', country: 'NG', captainOf: 'A' },
+      { username: 'tunde', displayName: 'Tunde Bello', country: 'NG', captainOf: 'B' },
+      { username: 'chidi', displayName: 'Chidi Eze', country: 'NG' },
+      { username: 'zainab', displayName: 'Zainab Musa', country: 'NG' },
+      { username: 'emeka', displayName: 'Emeka Obi', country: 'NG' },
+    ];
+    const external = await prisma.ledgerAccount.upsert({
+      where: { code: 'external:USD' },
+      update: {},
+      create: { code: 'external:USD', type: 'external', currency: 'USD' },
+    });
+    for (const d of demo) {
+      const demoEmail = `${d.username}@demo.local`;
+      let user = await prisma.user.findUnique({ where: { email: demoEmail } });
+      if (!user) {
+        user = await prisma.user.create({
+          data: {
+            email: demoEmail,
+            username: d.username,
+            displayName: d.displayName,
+            country: d.country,
+            passwordHash: hash,
+            dateOfBirth: new Date('1996-05-10T00:00:00Z'),
+            emailVerifiedAt: new Date(),
+            wallet: { create: { currency: 'USD' } },
+          },
+        });
+        const account = await prisma.ledgerAccount.create({
+          data: { code: `user:${user.id}:USD`, type: 'user_wallet', currency: 'USD', userId: user.id },
+        });
+        // $50 demo balance as an audited adjustment (double-entry: external → wallet).
+        await prisma.ledgerTransaction.create({
+          data: {
+            type: 'adjustment',
+            status: 'completed',
+            amountMinor: 5000n,
+            currency: 'USD',
+            description: 'Demo balance',
+            referenceType: 'seed',
+            completedAt: new Date(),
+            entries: {
+              create: [
+                { accountId: external.id, direction: 'debit', amountMinor: 5000n },
+                { accountId: account.id, direction: 'credit', amountMinor: 5000n },
+              ],
+            },
+          },
+        });
+      }
+      if (d.captainOf) {
+        await prisma.club.update({ where: { letter: d.captainOf }, data: { captainId: user.id } });
+        await prisma.user.update({ where: { id: user.id }, data: { role: 'club_admin' } });
+      }
+    }
+    console.log(`Demo players: ${demo.map((d) => `${d.username}@demo.local`).join(', ')} / ${demoPassword} ($50 each)`);
+  }
+
   console.log(
     `Seeded ${LETTERS.length} clubs, ${settings.length} settings, ${pages.length} pages.`,
   );

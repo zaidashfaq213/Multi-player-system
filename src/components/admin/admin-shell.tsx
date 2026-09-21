@@ -17,8 +17,8 @@ const groups: { label: string; items: { href: string; label: string; soon?: stri
     label: 'Platform',
     items: [
       { href: '/admin/users', label: 'Users' },
-      { href: '/admin/clubs', label: 'Clubs & Rosters', soon: 'M2' },
-      { href: '/admin/competitions', label: 'Competitions', soon: 'M2' },
+      { href: '/admin/clubs', label: 'Clubs & Rosters' },
+      { href: '/admin/competitions', label: 'Competitions' },
     ],
   },
   {
@@ -31,6 +31,7 @@ const groups: { label: string; items: { href: string; label: string; soon?: stri
   {
     label: 'System',
     items: [
+      { href: '/admin/settings', label: 'Settings' },
       { href: '/admin/content', label: 'Content', soon: 'M5' },
       { href: '/admin/audit', label: 'Audit Log', soon: 'M5' },
     ],

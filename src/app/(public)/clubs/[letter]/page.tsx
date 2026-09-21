@@ -1,34 +1,80 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Crest } from '@/components/ui/crest';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Avatar } from '@/components/ui/avatar';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
-import { prisma } from '@/server/db/prisma';
-import { DEFAULT_ROSTER_CAPACITY } from '@/shared/constants';
+import { RosterPanel } from '@/components/clubs/roster-panel';
+import { getCurrentAuth } from '@/server/auth/current-user';
+import { clubs } from '@/server/clubs/service';
+import { ApiError } from '@/server/http/errors';
+import { UserRole } from '@/shared/enums';
+import { formatDate } from '@/lib/money';
 
-/** R03.5 — club detail. Roster slots render empty until competitions open in M2. */
+/** R03.5 / R04.2 — club profile: crest, standing, 10 roster slots, history, all-time wins. */
 export default async function ClubDetailPage({ params }: PageProps<'/clubs/[letter]'>) {
-  const { letter } = await params;
-  const club = await prisma.club.findUnique({ where: { letter: letter.toUpperCase() } });
-  if (!club) notFound();
+  const [{ letter }, auth] = await Promise.all([params, getCurrentAuth()]);
+  let club;
+  try {
+    club = await clubs.detail(letter, auth);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) notFound();
+    throw err;
+  }
+  const isCaptain = !!auth && club.captain?.id === auth.id;
+  const full = club.seatsFilled >= club.seatCapacity;
+  const ctx = club.contextCompetition;
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-      <div className="flex items-center gap-5">
-        <Crest letter={club.letter} color={club.badgeColor} size="xl" />
-        <div>
-          <p className="label-caps">Club profile</p>
-          <h1 className="text-h1 font-bold">{club.name}</h1>
-          <p className="mt-1 text-fg-muted">
-            {club.description ?? 'No description yet — the captain can add one.'}
-          </p>
+    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+      <div className="flex flex-wrap items-start justify-between gap-6">
+        <div className="flex items-center gap-5">
+          <Crest letter={club.letter} color={club.badgeColor} size="xl" />
+          <div>
+            <div className="flex items-center gap-2">
+              <p className="label-caps">Club profile</p>
+              {club.isChampion ? <Badge tone="accent">Champion</Badge> : null}
+            </div>
+            <h1 className="text-h1 font-bold">{club.name}</h1>
+            <p className="mt-1 max-w-lg text-fg-muted">
+              {club.description ?? 'No description yet — the captain can add one.'}
+            </p>
+            {club.captain ? (
+              <p className="mt-2 flex items-center gap-2 text-sm">
+                <Avatar
+                  name={club.captain.displayName}
+                  src={club.captain.avatarThumbUrl}
+                  size="sm"
+                />
+                <span className="text-fg-muted">Captain</span>{' '}
+                <Link
+                  href={`/players/${club.captain.username}`}
+                  className="font-medium hover:underline"
+                >
+                  {club.captain.displayName}
+                </Link>
+              </p>
+            ) : (
+              <p className="mt-2 text-[12px] text-fg-subtle">Captain not yet assigned.</p>
+            )}
+          </div>
         </div>
+        {ctx && ctx.status === 'open' ? (
+          <Link href={`/competitions/${ctx.slug}?club=${club.letter.toLowerCase()}`}>
+            <Button disabled={full} size="lg">
+              {full ? 'Club full' : `Join ${club.name}`}
+            </Button>
+          </Link>
+        ) : null}
       </div>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-3">
+      <div className="mt-8 grid gap-4 sm:grid-cols-4">
         {[
-          ['Season position', '—'],
-          ['Points', '0'],
-          ['All-time wins', '0'],
+          ['Season position', club.position ? `${club.position}` : '—'],
+          ['Points', `${club.points}`],
+          ['All-time wins', `${club.allTimeWins}`],
+          ['Championships', `${club.allTimeChampionships}`],
         ].map(([k, v]) => (
           <div key={k} className="card px-5 py-4">
             <p className="label-caps">{k}</p>
@@ -39,27 +85,61 @@ export default async function ClubDetailPage({ params }: PageProps<'/clubs/[lett
 
       <Card className="mt-6">
         <CardHeader
-          eyebrow="Roster"
-          title={`${DEFAULT_ROSTER_CAPACITY} seats`}
-          action={<Badge tone="success">0 filled</Badge>}
+          eyebrow={ctx ? `Roster · ${ctx.name}` : 'Roster'}
+          title={`${club.seatsFilled} of ${club.seatCapacity} seats filled`}
+          action={
+            <Badge tone={club.rosterLocked ? 'neutral' : full ? 'danger' : 'success'}>
+              {club.rosterLocked ? 'Locked' : full ? 'Full' : 'Open'}
+            </Badge>
+          }
         />
         <CardBody>
-          <ol className="grid gap-2 sm:grid-cols-2">
-            {Array.from({ length: DEFAULT_ROSTER_CAPACITY }, (_, i) => (
-              <li
-                key={i}
-                className="flex items-center justify-between rounded-md border border-dashed border-border px-3 py-2 text-sm"
-              >
-                <span className="text-fg-muted">
-                  <span className="mono-num mr-2 text-fg-subtle">
-                    {String(i + 1).padStart(2, '0')}
-                  </span>
-                  {i === 0 ? 'Captain seat' : 'Open seat'}
-                </span>
-                <span className="label-caps">available</span>
-              </li>
-            ))}
-          </ol>
+          <RosterPanel
+            club={club}
+            viewerId={auth?.id ?? null}
+            viewerIsCaptain={isCaptain}
+            viewerIsAdmin={auth?.role === UserRole.PLATFORM_ADMIN}
+          />
+          {isCaptain && !club.rosterLocked ? (
+            <p className="mt-3 text-[12px] text-fg-muted">
+              As captain you can remove players until roster lock; their entry fee is refunded
+              automatically.
+            </p>
+          ) : null}
+        </CardBody>
+      </Card>
+
+      <Card className="mt-6">
+        <CardHeader eyebrow="History" title="Competition record" />
+        <CardBody className="p-0">
+          {club.history.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-fg-muted">No completed competitions yet.</p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {club.history.map((h) => (
+                <li
+                  key={h.competitionId}
+                  className="flex items-center justify-between px-5 py-3 text-sm"
+                >
+                  <div>
+                    <Link
+                      href={`/competitions/${h.competitionSlug}`}
+                      className="font-medium hover:underline"
+                    >
+                      {h.competitionName}
+                    </Link>
+                    <p className="text-[12px] text-fg-muted">{formatDate(h.completedAt, false)}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="mono-num text-fg-muted">
+                      {h.position ? `#${h.position}` : '—'} · {h.points} pts
+                    </span>
+                    {h.isChampion ? <Badge tone="accent">Champion</Badge> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardBody>
       </Card>
     </div>

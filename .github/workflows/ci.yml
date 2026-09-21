@@ -41,6 +41,7 @@ jobs:
       JWT_ACCESS_SECRET: ci-only-secret-0123456789abcdefghijklmnopqrstuvwxyz
       MAIL_TRANSPORT: console
       STORAGE_DRIVER: local
+      RATE_LIMIT_DISABLED: 'true'
       SEED_ADMIN_EMAIL: admin@clubleague.local
       SEED_ADMIN_USERNAME: admin
       SEED_ADMIN_PASSWORD: ChangeMe123

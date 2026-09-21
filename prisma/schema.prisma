@@ -198,6 +198,7 @@ model User {
   updatedSettings         PlatformSetting[]
   updatedContentPages     ContentPage[]
   announcements           Announcement[]
+  captainOfClub           Club?                    @relation("ClubCaptain")
 
   @@index([role])
   @@index([status])
@@ -290,6 +291,9 @@ model Club {
   /// Hex colour used for the crest (admin-configurable).
   badgeColor  String   @default("#E8A33C") @map("badge_color") @db.VarChar(7)
   isActive    Boolean  @default(true) @map("is_active")
+  /// Club captain (the Club Admin who builds the roster). One user captains at most one club.
+  captainId   String?  @unique @map("captain_id") @db.Uuid
+  captain     User?    @relation("ClubCaptain", fields: [captainId], references: [id])
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -355,6 +359,14 @@ model Competition {
   minRosterToStart     Int               @default(10) @map("min_roster_to_start")
   maxClubs             Int?              @map("max_clubs")
   roundCount           Int               @default(1) @map("round_count")
+  /// Minutes between consecutive rounds when scheduling fixtures (default: daily).
+  roundIntervalMinutes Int               @default(1440) @map("round_interval_minutes")
+  /// Round robin: 1 = single, 2 = home & away.
+  legs                 Int               @default(1)
+  /// Knockout seeding: "alphabetical" | "random".
+  knockoutSeeding      String            @default("alphabetical") @map("knockout_seeding") @db.VarChar(20)
+  /// R04.1 — admin may explicitly permit clubs below `minRosterToStart` to be locked in.
+  allowPartialRosters  Boolean           @default(false) @map("allow_partial_rosters")
   entryOpensAt         DateTime?         @map("entry_opens_at") @db.Timestamptz(3)
   entryDeadlineAt      DateTime?         @map("entry_deadline_at") @db.Timestamptz(3)
   rosterLockAt         DateTime?         @map("roster_lock_at") @db.Timestamptz(3)
@@ -423,6 +435,10 @@ model CompetitionClub {
   form              String      @default("") @db.VarChar(5)
   eliminatedInRound Int?        @map("eliminated_in_round")
   isChampion        Boolean     @default(false) @map("is_champion")
+  /// False when the club had no (or too few) players at activation — excluded from fixtures.
+  isParticipating   Boolean     @default(true) @map("is_participating")
+  /// Knockout seed / round-robin slot assigned at activation.
+  seed              Int?
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 

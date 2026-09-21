@@ -31,6 +31,8 @@ const envSchema = z
     BCRYPT_COST: z.coerce.number().int().min(10).max(15).default(12),
 
     RATE_LIMIT_GLOBAL_PER_MINUTE: z.coerce.number().int().min(10).default(100),
+    /** Test/CI only — refused in production. */
+    RATE_LIMIT_DISABLED: bool.default(false),
 
     MAIL_TRANSPORT: z.enum(['console', 'smtp']).default('console'),
     MAIL_FROM: z.string().default('Club League <no-reply@clubleague.local>'),
@@ -91,6 +93,13 @@ const envSchema = z
         code: 'custom',
         path: ['S3_BUCKET'],
         message: 'required when STORAGE_DRIVER=s3',
+      });
+    }
+    if (env.APP_ENV === 'production' && env.RATE_LIMIT_DISABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RATE_LIMIT_DISABLED'],
+        message: 'cannot be enabled in production (R16.5)',
       });
     }
     if (env.APP_ENV === 'production' && !env.COOKIE_SECURE) {

@@ -149,6 +149,8 @@ export function buildOpenApiDocument(serverUrl: string): Record<string, unknown>
       { name: 'Auth' },
       { name: 'Users' },
       { name: 'Clubs' },
+      { name: 'Competitions' },
+      { name: 'Wallet' },
       { name: 'Admin' },
     ],
     components: {

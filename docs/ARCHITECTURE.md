@@ -71,6 +71,13 @@ Rules encoded in the database (migration SQL), not just in code:
 - Money is `BigInt` minor units + ISO currency; fees are basis points. No floats.
 - Check constraints on amounts, fee ranges, roster capacities, colour and country formats.
 
+## Competition engine (REQ-03 / 04 / 05)
+
+- `src/server/competitions/engine.ts` — pure functions: round-robin (circle method, 1–2 legs, round cap), knockout bracket (seeding, byes, next-round builder), round scheduling, standings aggregation and tie-break ranking. No I/O; covered by `tests/unit/engine.test.ts`.
+- `src/server/competitions/service.ts` — reads (list/detail/fixtures), admin create/update with field locks, and the lifecycle: `open` enrols clubs + creates the pool ledger account; `activate` validates minimum rosters, locks, seeds and writes fixtures; `complete` recomputes standings and marks the champion; `void` reverses every entry fee.
+- `src/server/competitions/entries.ts` — join / leave / captain-remove / admin-transfer / fixture edit. Join runs in a single transaction: `SELECT … FOR UPDATE` on the `competition_clubs` row (capacity), then the ledger debit (which locks the wallet account and checks the balance), then the membership insert. Duplicate seats are impossible by index; the 11th join sees 10 and gets `409 CLUB_FULL`.
+- `src/server/ledger/ledger.ts` — double-entry postings, reversals (`reversesId`), idempotency keys, balances under lock, wallet read models. Accounts: `user:<id>:<ccy>`, `pool:<competitionId>`, `platform:revenue:<ccy>`, `external:<ccy>`.
+
 ## Object storage (R01.12)
 
 `src/server/storage` exposes a provider interface with two drivers: `local` (development, served by `/api/v1/files/*`) and `s3` (any S3-compatible bucket; public CDN URL or 1-hour signed URLs). Avatars are re-encoded with `sharp` to 256 px + 64 px WebP; the previous objects are deleted after the swap (R02.8).

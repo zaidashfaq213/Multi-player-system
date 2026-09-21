@@ -101,9 +101,11 @@ export function route<TBody = undefined, TQuery = undefined, TParams = Record<st
     try {
       // 1. Global fixed-window limit per IP (R16.5).
       const ip = client.ip ?? 'unknown';
-      const global = await incrementWindow(`rl:global:${ip}`, 60);
-      if (global.count > env.RATE_LIMIT_GLOBAL_PER_MINUTE) {
-        throw ApiError.tooMany('Too many requests. Please slow down.', global.ttl);
+      if (!env.RATE_LIMIT_DISABLED) {
+        const global = await incrementWindow(`rl:global:${ip}`, 60);
+        if (global.count > env.RATE_LIMIT_GLOBAL_PER_MINUTE) {
+          throw ApiError.tooMany('Too many requests. Please slow down.', global.ttl);
+        }
       }
 
       // 2. Authentication.
@@ -112,7 +114,7 @@ export function route<TBody = undefined, TQuery = undefined, TParams = Record<st
       }
 
       // 3. Per-route limit (R02.10).
-      if (options.rateLimit) {
+      if (options.rateLimit && !env.RATE_LIMIT_DISABLED) {
         const rule = options.rateLimit;
         const dimension = rule.by === 'user' && user ? `u:${user.id}` : `ip:${ip}`;
         const scoped = await incrementWindow(`rl:${rule.name}:${dimension}`, rule.windowSeconds);

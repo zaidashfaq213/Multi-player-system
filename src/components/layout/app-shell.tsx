@@ -23,11 +23,11 @@ import { cn } from '@/lib/utils';
 import type { UserProfile } from '@/shared/api';
 import { UserRole } from '@/shared/enums';
 
-const nav = [
+const nav: { href: string; label: string; Icon: typeof LayoutDashboard; soon?: boolean }[] = [
   { href: '/dashboard', label: 'Home', Icon: LayoutDashboard },
   { href: '/clubs', label: 'Clubs', Icon: Users },
   { href: '/competitions', label: 'Competitions', Icon: Trophy },
-  { href: '/wallet', label: 'Wallet', Icon: Wallet, soon: true },
+  { href: '/wallet', label: 'Wallet', Icon: Wallet },
   { href: '/settings', label: 'Settings', Icon: Settings },
 ];
 

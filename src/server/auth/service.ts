@@ -215,7 +215,7 @@ export const authService = {
    */
   async login(input: LoginInput, client: ClientMeta): Promise<IssuedAuth> {
     const ip = client.ip ?? 'unknown';
-    const lockTtl = await redis.ttl(loginLockKey(ip));
+    const lockTtl = env.RATE_LIMIT_DISABLED ? 0 : await redis.ttl(loginLockKey(ip));
     if (lockTtl > 0) {
       throw new ApiError(
         429,

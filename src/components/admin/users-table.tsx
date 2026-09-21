@@ -12,7 +12,8 @@ import { api, ApiClientError } from '@/lib/api';
 import type { PaginatedResponse, UserProfile } from '@/shared/api';
 import { UserRole, UserStatus } from '@/shared/enums';
 
-type Action = 'club_admin' | 'player' | 'suspend' | 'ban' | 'restore' | 'revoke' | 'verify';
+type Action =
+  'club_admin' | 'player' | 'suspend' | 'ban' | 'restore' | 'revoke' | 'verify' | 'credit' | 'copy';
 
 const actionLabel: Record<Action, string> = {
   club_admin: 'Make Club Admin',
@@ -22,6 +23,8 @@ const actionLabel: Record<Action, string> = {
   restore: 'Restore',
   revoke: 'Sign out all devices',
   verify: 'Verify email',
+  credit: 'Credit / debit wallet',
+  copy: 'Copy user ID',
 };
 
 function statusTone(status: UserStatus) {
@@ -54,6 +57,25 @@ export function UsersTable() {
 
   const act = useMutation({
     mutationFn: async ({ user, action }: { user: UserProfile; action: Action }) => {
+      if (action === 'copy') {
+        await navigator.clipboard.writeText(user.id);
+        return;
+      }
+      if (action === 'credit') {
+        const amount = window.prompt(
+          `Amount in dollars for ${user.username} (negative to debit):`,
+          '25',
+        );
+        if (!amount || Number.isNaN(Number(amount)) || Number(amount) === 0)
+          throw new Error('Enter a non-zero amount.');
+        const reason = window.prompt('Reason (audit log):');
+        if (!reason || reason.trim().length < 3)
+          throw new Error('A reason of at least 3 characters is required.');
+        return api(`/admin/users/${user.id}/wallet`, {
+          method: 'POST',
+          body: { amountMinor: Math.round(Number(amount) * 100), reason: reason.trim() },
+        });
+      }
       const reason = window.prompt(
         `${actionLabel[action]} — ${user.username}\n\nReason (recorded in the audit log):`,
       );
@@ -220,6 +242,8 @@ export function UsersTable() {
                         {!u.emailVerified ? (
                           <option value="verify">{actionLabel.verify}</option>
                         ) : null}
+                        <option value="credit">{actionLabel.credit}</option>
+                        <option value="copy">{actionLabel.copy}</option>
                         <option value="revoke">{actionLabel.revoke}</option>
                         {u.status === UserStatus.ACTIVE ? (
                           <>

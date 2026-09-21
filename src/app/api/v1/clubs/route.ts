@@ -1,11 +1,18 @@
 import { route } from '@/server/http/route';
-import { listClubs } from '@/server/clubs/service';
+import { clubs } from '@/server/clubs/service';
+import { clubListQuerySchema } from '@/shared/validation';
 
-/** R03.4 (read-only in M1; join flow and standings arrive in M2). */
+/** R03.4 — public club browser with the current competition's seats/points and champion badge. */
 export const GET = route(
   {
-    auth: 'public',
-    openapi: { method: 'get', path: '/clubs', tag: 'Clubs', summary: 'List the 26 clubs' },
+    auth: 'optional',
+    query: clubListQuerySchema,
+    openapi: {
+      method: 'get',
+      path: '/clubs',
+      tag: 'Clubs',
+      summary: 'List clubs with seats, standing and champion badge',
+    },
   },
-  async (ctx) => ctx.json({ clubs: await listClubs() }),
+  async (ctx) => ctx.json({ clubs: await clubs.list(ctx.query) }),
 );
